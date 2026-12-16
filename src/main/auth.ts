@@ -191,6 +191,7 @@ export class AuthManager {
                 partition: 'persist:iarty-auth',
                 contextIsolation: true,
                 nodeIntegration: false,
+                sandbox: true,
             },
         });
         this.loginWindow = win;
@@ -419,8 +420,10 @@ function startLoopback(): Promise<{
                 res.writeHead(404).end('Not found');
                 return;
             }
-            const cookieHeader = req.headers.cookie;
-            if (cookieHeader) persistence.setRefreshCookie(cookieHeader);
+            if (!this.pendingLoginNonce || url.searchParams.get('state') !== this.pendingLoginNonce) {
+                res.writeHead(403).end('Invalid state');
+                return;
+            }
 
             res.writeHead(200, { 'Content-Type': 'text/html' });
             res.end(CLOSE_PAGE_HTML);

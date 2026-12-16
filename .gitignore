@@ -9,3 +9,8 @@ out/
 
 # TypeScript incremental build info
 *.tsbuildinfo
+
+# Environment secrets
+.env
+.env.*
+!.env.example

@@ -130,7 +130,14 @@ function createWindow(): void {
 
     // External links open in the system browser, never in-app.
     mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-        void shell.openExternal(url);
+        try {
+            const parsed = new URL(url);
+            if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+                void shell.openExternal(parsed.toString());
+            }
+        } catch {
+            // Ignore malformed URLs
+        }
         return { action: 'deny' };
     });
 

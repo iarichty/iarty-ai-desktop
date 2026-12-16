@@ -91,10 +91,11 @@ function renderInline(text: string, t: TFn): ReactNode[] {
         } else if (token.startsWith('[')) {
             const m = token.match(/\[(.*?)\]\((.*?)\)/);
             if (m) {
+                const safeHref = /^https?:\/\//i.test(m[2].trim()) ? m[2].trim() : '#';
                 nodes.push(
                     <a
                         key={key}
-                        href={m[2]}
+                        href={safeHref}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="font-medium text-accent underline decoration-2 underline-offset-2 hover:opacity-80"
