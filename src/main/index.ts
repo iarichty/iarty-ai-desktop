@@ -10,9 +10,9 @@
  * Security posture: contextIsolation ON, nodeIntegration OFF, sandbox ON,
  * navigation locked to local origins, window.open externalised.
  */
-import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
 import { writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { authManager } from './auth';
 import { aiApi, ttsApi, ApiError } from './api';
@@ -58,6 +58,7 @@ if (process.platform === 'linux') {
 }
 
 const __dirname_ = fileURLToPath(new URL('.', import.meta.url));
+app.enableSandbox();
 
 /**
  * Resolves the window/taskbar icon. In dev it lives under `build/`; in a
@@ -127,6 +128,9 @@ function createWindow(): void {
     relayToWindow(mainWindow);
 
     mainWindow.once('ready-to-show', () => mainWindow?.show());
+    mainWindow.on('closed', () => {
+        mainWindow = null;
+    });
 
     // External links open in the system browser, never in-app.
     mainWindow.webContents.setWindowOpenHandler(({ url }) => {
@@ -143,8 +147,15 @@ function createWindow(): void {
 
     // Block in-app navigation away from the local renderer.
     mainWindow.webContents.on('will-navigate', (event, url) => {
-        const isDev = !!process.env.ELECTRON_RENDERER_URL;
-        const allowed = isDev && url.startsWith(process.env.ELECTRON_RENDERER_URL as string);
+        const devUrl = process.env.ELECTRON_RENDERER_URL;
+        let allowed = false;
+        if (devUrl) {
+            try {
+                allowed = new URL(url).origin === new URL(devUrl).origin;
+            } catch {
+                allowed = false;
+            }
+        }
         if (!allowed) event.preventDefault();
     });
 
@@ -158,10 +169,31 @@ function createWindow(): void {
 
 // ── IPC handlers ────────────────────────────────────────────────────────────
 
-function registerIpc(): void {
-    ipcMain.handle('auth:getSession', () => authManager.getSession());
+const MAX_AUDIO_BYTES = 50 * 1024 * 1024;
 
-    ipcMain.handle('auth:login', async (_e, method?: 'inApp' | 'browser') => {
+function assertRendererSender(event: IpcMainInvokeEvent): void {
+    const senderUrl = event.senderFrame?.url || '';
+    const devUrl = process.env.ELECTRON_RENDERER_URL;
+    if (devUrl) {
+        try {
+            if (new URL(senderUrl).origin === new URL(devUrl).origin) return;
+        } catch {
+            // fall through to throw
+        }
+    } else if (senderUrl.startsWith('file://')) {
+        return;
+    }
+    throw new Error('Unauthorized IPC sender frame');
+}
+
+function registerIpc(): void {
+    ipcMain.handle('auth:getSession', (e) => {
+        assertRendererSender(e);
+        return authManager.getSession();
+    });
+
+    ipcMain.handle('auth:login', async (e, method?: 'inApp' | 'browser') => {
+        assertRendererSender(e);
         try {
             // Default to the user's real browser so an existing session
             // (including Google/OAuth) is reused — no re-login needed.
@@ -178,48 +210,72 @@ function registerIpc(): void {
         }
     });
 
-    ipcMain.handle('auth:logout', async () => {
+    ipcMain.handle('auth:logout', async (e) => {
+        assertRendererSender(e);
         await authManager.logout();
         return true;
     });
 
-    ipcMain.handle('ai:getModels', async () => {
+    ipcMain.handle('ai:getModels', async (e) => {
+        assertRendererSender(e);
         const session = await authManager.getSession();
         if (!session) throw new ApiError('Not authenticated', 401);
         return aiApi.getModels(session.accessToken);
     });
 
-    ipcMain.handle('ai:getPlan', async () => {
+    ipcMain.handle('ai:getPlan', async (e) => {
+        assertRendererSender(e);
         const session = await authManager.getSession();
         if (!session) throw new ApiError('Not authenticated', 401);
         return aiApi.getMyPlan(session.accessToken);
     });
 
-    ipcMain.handle('local:listModels', (_e, kind: LocalProviderKind, baseUrl: string, apiKey?: string) =>
-        listLocalModels(kind, baseUrl, apiKey),
-    );
+    ipcMain.handle('local:listModels', (e, kind: LocalProviderKind, baseUrl: string, apiKey?: string) => {
+        assertRendererSender(e);
+        return listLocalModels(kind, baseUrl, apiKey);
+    });
 
-    ipcMain.handle('chat:startCloud', (_e, req: CloudChatRequest) => startCloudChat(req));
-    ipcMain.handle('chat:startLocal', (_e, req: LocalChatRequest) => startLocalChat(req));
-    ipcMain.handle('chat:cancel', (_e, requestId: string) => cancelChat(requestId));
+    ipcMain.handle('chat:startCloud', (e, req: CloudChatRequest) => {
+        assertRendererSender(e);
+        return startCloudChat(req);
+    });
+    ipcMain.handle('chat:startLocal', (e, req: LocalChatRequest) => {
+        assertRendererSender(e);
+        return startLocalChat(req);
+    });
+    ipcMain.handle('chat:cancel', (e, requestId: string) => {
+        assertRendererSender(e);
+        return cancelChat(requestId);
+    });
 
-    ipcMain.handle('feature:start', (_e, req: FeatureStreamRequest) => startFeatureStream(req));
+    ipcMain.handle('feature:start', (e, req: FeatureStreamRequest) => {
+        assertRendererSender(e);
+        return startFeatureStream(req);
+    });
     ipcMain.handle(
         'feature:studyQuiz',
         (
-            _e,
+            e,
             req: { summaryText: string; language?: string; amount?: number; instruction?: string; model: string },
-        ) => startStudyQuiz(req),
+        ) => {
+            assertRendererSender(e);
+            return startStudyQuiz(req);
+        },
     );
-    ipcMain.handle('feature:cancel', (_e, requestId: string) => cancelChat(requestId));
+    ipcMain.handle('feature:cancel', (e, requestId: string) => {
+        assertRendererSender(e);
+        return cancelChat(requestId);
+    });
 
     // ── Text-to-Speech ──────────────────────────────────────────────────
-    ipcMain.handle('tts:catalog', async () => {
+    ipcMain.handle('tts:catalog', async (e) => {
+        assertRendererSender(e);
         const session = await authManager.getSession();
         return ttsApi.getCatalog(session?.accessToken);
     });
 
-    ipcMain.handle('tts:synthesize', async (_e, req: TtsSynthesizeRequest, apiKey?: string) => {
+    ipcMain.handle('tts:synthesize', async (e, req: TtsSynthesizeRequest, apiKey?: string) => {
+        assertRendererSender(e);
         const session = await authManager.getSession();
         if (!session) throw new Error('Not authenticated');
         return ttsApi.synthesize(session.accessToken, req, apiKey);
@@ -234,11 +290,20 @@ function registerIpc(): void {
      */
     ipcMain.handle(
         'tts:saveAs',
-        async (_e, payload: { base64: string; filename: string }): Promise<TtsSaveResult> => {
+        async (e, payload: { base64: string; filename: string }): Promise<TtsSaveResult> => {
+            assertRendererSender(e);
+            if (!payload || typeof payload.base64 !== 'string') {
+                throw new Error('Invalid audio payload');
+            }
+            const buf = Buffer.from(payload.base64, 'base64');
+            if (buf.byteLength === 0 || buf.byteLength > MAX_AUDIO_BYTES) {
+                throw new Error('Audio clip exceeds save size limit');
+            }
+            const safeName = basename(String(payload.filename || 'iarty-tts.wav')) || 'iarty-tts.wav';
             const owner = BrowserWindow.getFocusedWindow() ?? mainWindow;
             const options = {
                 title: 'Save audio',
-                defaultPath: join(app.getPath('downloads'), payload.filename),
+                defaultPath: join(app.getPath('downloads'), safeName),
                 filters: [
                     { name: 'Audio', extensions: ['wav', 'mp3', 'ogg', 'webm'] },
                     { name: 'All files', extensions: ['*'] },
@@ -251,24 +316,34 @@ function registerIpc(): void {
 
             if (result.canceled || !result.filePath) return { saved: false };
 
-            await writeFile(result.filePath, Buffer.from(payload.base64, 'base64'));
+            await writeFile(result.filePath, buf);
             return { saved: true, filePath: result.filePath };
         },
     );
 
-    ipcMain.handle('settings:get', () => persistence.getSettings());
-    ipcMain.handle('settings:set', (_e, settings: AppSettings) => {
+    ipcMain.handle('settings:get', (e) => {
+        assertRendererSender(e);
+        return persistence.getSettings();
+    });
+    ipcMain.handle('settings:set', (e, settings: AppSettings) => {
+        assertRendererSender(e);
         persistence.setSettings(settings);
         return persistence.getSettings();
     });
 
     // ── Local session history ────────────────────────────────────────────
-    ipcMain.handle('sessions:list', (_e, feature?: SessionFeature) => sessionStore.list(feature));
-    ipcMain.handle('sessions:get', (_e, id: string) => sessionStore.get(id));
+    ipcMain.handle('sessions:list', (e, feature?: SessionFeature) => {
+        assertRendererSender(e);
+        return sessionStore.list(feature);
+    });
+    ipcMain.handle('sessions:get', (e, id: string) => {
+        assertRendererSender(e);
+        return sessionStore.get(id);
+    });
     ipcMain.handle(
         'sessions:save',
         (
-            _e,
+            e,
             session: {
                 id: string;
                 feature: SessionFeature;
@@ -276,13 +351,21 @@ function registerIpc(): void {
                 payload: unknown;
                 createdAt?: string;
             },
-        ) => sessionStore.save(session) as StoredSession,
+        ) => {
+            assertRendererSender(e);
+            return sessionStore.save(session) as StoredSession;
+        },
     );
-    ipcMain.handle('sessions:rename', (_e, id: string, title: string) =>
-        sessionStore.rename(id, title),
-    );
-    ipcMain.handle('sessions:delete', (_e, id: string) => sessionStore.remove(id));
-    ipcMain.handle('sessions:clear', (_e, feature?: SessionFeature) => {
+    ipcMain.handle('sessions:rename', (e, id: string, title: string) => {
+        assertRendererSender(e);
+        return sessionStore.rename(id, title);
+    });
+    ipcMain.handle('sessions:delete', (e, id: string) => {
+        assertRendererSender(e);
+        return sessionStore.remove(id);
+    });
+    ipcMain.handle('sessions:clear', (e, feature?: SessionFeature) => {
+        assertRendererSender(e);
         sessionStore.clear(feature);
         return true;
     });

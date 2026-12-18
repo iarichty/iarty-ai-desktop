@@ -33,7 +33,7 @@ export const GitHubExportModal: React.FC<GitHubExportModalProps> = ({
               .replace(/^-|-$/g, '')
         : 'my-iarty-blueprint';
 
-    const [token, setToken] = useState(() => localStorage.getItem('iarty_github_pat') || '');
+    const [token, setToken] = useState('');
     const [repoName, setRepoName] = useState(defaultRepoName);
     const [isPrivate, setIsPrivate] = useState(true);
     const [isSubmitting, setIsSubmitting] = useState(false);
@@ -53,7 +53,6 @@ export const GitHubExportModal: React.FC<GitHubExportModalProps> = ({
         }
 
         setIsSubmitting(true);
-        localStorage.setItem('iarty_github_pat', token.trim());
 
         const res = await pushBlueprintToGitHub(
             {

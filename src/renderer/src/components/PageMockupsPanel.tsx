@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import JSZip from 'jszip';
 import { motion } from 'framer-motion';
 import {
     TbDeviceDesktop,
@@ -310,20 +311,26 @@ export default function PageMockupsPanel({
             return;
         }
         try {
-            const { default: JSZip } = await import('jszip');
             const zip = new JSZip();
             const slug = (n: string): string => n.replace(/[^a-z0-9-_]+/gi, '-').toLowerCase();
+            const escHtml = (s: string): string =>
+                s
+                    .replace(/&/g, '&amp;')
+                    .replace(/</g, '&lt;')
+                    .replace(/>/g, '&gt;')
+                    .replace(/"/g, '&quot;')
+                    .replace(/'/g, '&#39;');
 
             const links = ready
-                .map((p) => `<li><a href="${slug(p.name)}.html">${p.name}</a></li>`)
+                .map((p) => `<li><a href="${slug(p.name)}.html">${escHtml(p.name)}</a></li>`)
                 .join('');
             zip.file(
                 'index.html',
-                `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${
-                    projectTitle || 'Mockups'
-                }</title><style>body{font-family:system-ui,sans-serif;max-width:640px;margin:48px auto;padding:0 16px}a{color:#4f46e5}</style></head><body><h1>${
-                    projectTitle || 'UI Mockups'
-                }</h1><ul>${links}</ul></body></html>`,
+                `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${escHtml(
+                    projectTitle || 'Mockups',
+                )}</title><style>body{font-family:system-ui,sans-serif;max-width:640px;margin:48px auto;padding:0 16px}a{color:#4f46e5}</style></head><body><h1>${escHtml(
+                    projectTitle || 'UI Mockups',
+                )}</h1><ul>${links}</ul></body></html>`,
             );
             ready.forEach((p) => zip.file(`${slug(p.name)}.html`, p.html));
 
@@ -527,7 +534,7 @@ export default function PageMockupsPanel({
                                     <iframe
                                         title={`${active.name} mockup`}
                                         srcDoc={active.html}
-                                        sandbox="allow-scripts allow-same-origin allow-popups"
+                                        sandbox="allow-scripts"
                                         className="h-[70vh] w-full border-0 bg-white"
                                     />
                                 </div>

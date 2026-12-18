@@ -64,13 +64,21 @@ async function request<T>(base: string, path: string, opts: RequestOptions): Pro
         method: opts.method ?? 'GET',
         headers,
         body,
-        signal: opts.signal,
+        signal: opts.signal ?? AbortSignal.timeout(30_000),
     });
 
     storeSetCookie(readSetCookies(res));
 
     const text = await res.text();
-    const json = text ? (JSON.parse(text) as ApiEnvelope<T> | { message?: string }) : null;
+    let json: ApiEnvelope<T> | { message?: string } | null = null;
+    if (text) {
+        try {
+            json = JSON.parse(text) as ApiEnvelope<T> | { message?: string };
+        } catch {
+            if (!res.ok) throw new ApiError(`Request failed (${res.status})`, res.status);
+            throw new ApiError('Invalid JSON response from server', 502);
+        }
+    }
 
     if (!res.ok) {
         const message =

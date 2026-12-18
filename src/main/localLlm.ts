@@ -23,7 +23,23 @@ import type {
 
 function normalizeBaseUrl(kind: LocalProviderKind, baseUrl: string): string {
     const fallback = kind === 'ollama' ? DEFAULT_OLLAMA_URL : DEFAULT_OPENAI_COMPATIBLE_URL;
-    const url = (baseUrl || fallback).trim().replace(/\/+$/, '');
+    const raw = (baseUrl || fallback).trim().replace(/\/+$/, '');
+    let parsed: URL;
+    try {
+        parsed = new URL(raw);
+    } catch {
+        throw new Error('Invalid local provider URL');
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        throw new Error('Unsupported URL scheme for local provider');
+    }
+    if (
+        parsed.hostname === '169.254.169.254' ||
+        parsed.hostname === 'metadata.google.internal'
+    ) {
+        throw new Error('Forbidden local provider host');
+    }
+    const url = parsed.toString().replace(/\/+$/, '');
     if (kind === 'openai-compatible' && !/\/v1$/.test(url) && !/\/v1\//.test(url)) {
         return `${url}/v1`;
     }

@@ -27,6 +27,7 @@ import { useLanguage } from '@/context/useLanguage';
 import { useNotification } from '@/context/NotificationContext';
 import FeatureHero from './FeatureHero';
 import { Button } from './Button';
+import { safeUrl } from '@/lib/safeUrl';
 
 /**
  * Text-to-speech studio (desktop).
@@ -435,11 +436,8 @@ export function TtsView(): JSX.Element {
                                     <TbKey className="text-accent" />
                                     <h2 className="text-sm font-bold text-text-h">{t('tts.apiKeyLabel')}</h2>
                                 </span>
-                                {/* A target="_blank" anchor is handled by the main
-                                    process's window-open handler, which routes it to
-                                    the system browser. */}
                                 <a
-                                    href={catalog.apiKeyHelp.url}
+                                    href={safeUrl(catalog.apiKeyHelp.url)}
                                     target="_blank"
                                     rel="noopener noreferrer"
                                     className="flex shrink-0 items-center gap-1 rounded-full bg-accent/10 px-2 py-1 text-[10px] font-black text-accent"

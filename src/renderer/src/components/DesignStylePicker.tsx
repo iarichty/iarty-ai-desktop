@@ -187,6 +187,7 @@ function StyleCard({
                 <iframe
                     title={`${style.name} landing page preview`}
                     src={designPreviewUrl(style.id)}
+                    sandbox="allow-scripts"
                     loading="lazy"
                     tabIndex={-1}
                     aria-hidden="true"
@@ -295,6 +296,7 @@ function StyleDetail({
                     key={style.id}
                     title={`${style.name} landing page preview`}
                     src={designPreviewUrl(style.id)}
+                    sandbox="allow-scripts"
                     className="h-[420px] w-full bg-white"
                 />
             </div>

@@ -20,7 +20,7 @@
  */
 import { BrowserWindow, shell, webContents } from 'electron';
 import { createServer, type Server } from 'node:http';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { jwtDecode } from 'jwt-decode';
 import { accountApi } from './api';
 import { authSession, sessionRequest } from './http';
@@ -95,15 +95,27 @@ export class AuthManager {
      * (session fixation). Cleared when login settles.
      */
     private pendingLoginNonce: string | null = null;
+    private refreshPromise: Promise<AuthSession | null> | null = null;
+    private loginPromise: Promise<AuthSession> | null = null;
 
     /** Returns the stored session, refreshing the access token if expired. */
     async getSession(forceRefresh = false): Promise<AuthSession | null> {
         const existing = persistence.getSession();
         if (!existing) return null;
 
-        if (!forceRefresh && existing.expire * 1000 > Date.now()) {
+        if (!forceRefresh && existing.expire * 1000 > Date.now() + 15_000) {
             return existing;
         }
+
+        if (!this.refreshPromise) {
+            this.refreshPromise = this.refreshSessionInternal().finally(() => {
+                this.refreshPromise = null;
+            });
+        }
+        return this.refreshPromise;
+    }
+
+    private async refreshSessionInternal(): Promise<AuthSession | null> {
 
         // Try to refresh using the in-app session cookies.
         try {
@@ -155,13 +167,14 @@ export class AuthManager {
      * external browser the loopback fallback can be used instead.
      */
     async login(): Promise<AuthSession> {
+        if (this.loginPromise) return this.loginPromise;
         // Fresh nonce for this login attempt; guards the deep-link fallback.
         this.pendingLoginNonce = randomUUID();
-        try {
-            return await this.loginWithInAppWindow();
-        } finally {
+        this.loginPromise = this.loginWithInAppWindow().finally(() => {
             this.pendingLoginNonce = null;
-        }
+            this.loginPromise = null;
+        });
+        return this.loginPromise;
     }
 
     // ── Strategy 1: in-app window ───────────────────────────────────────────
@@ -177,9 +190,10 @@ export class AuthManager {
         // Give the in-app window its own loopback callback so the dedicated
         // /desktop-signin page can hand the token straight back to us. This is
         // a belt-and-braces path alongside the refresh-cookie polling below.
-        const { server, port, waitForCallback } = await startLoopback();
+        const { server, port, waitForCallback } = await startLoopback(() => this.pendingLoginNonce);
         this.loopback = server;
 
+        try {
         const win = new BrowserWindow({
             width: 480,
             height: 760,
@@ -196,6 +210,33 @@ export class AuthManager {
         });
         this.loginWindow = win;
 
+        const allowedOrigin = new URL(SIGNIN_URL).origin;
+        const loopbackOrigin = `http://${LOOPBACK_HOST}:${port}`;
+        const isAllowedAuthNavigation = (targetUrl: string): boolean => {
+            try {
+                const u = new URL(targetUrl);
+                if (u.origin === allowedOrigin || u.origin === loopbackOrigin) return true;
+                if (u.protocol !== 'https:') return false;
+                return (
+                    u.hostname === 'accounts.google.com' ||
+                    u.hostname === 'github.com' ||
+                    u.hostname === 'www.google.com' ||
+                    u.hostname === 'recaptcha.google.com' ||
+                    u.hostname === 'www.gstatic.com'
+                );
+            } catch {
+                return false;
+            }
+        };
+
+        win.webContents.setWindowOpenHandler(({ url }) => {
+            if (/^https:\/\//i.test(url)) void shell.openExternal(url);
+            return { action: 'deny' };
+        });
+        win.webContents.on('will-navigate', (event, url) => {
+            if (!isAllowedAuthNavigation(url)) event.preventDefault();
+        });
+
         const redirect = `http://${LOOPBACK_HOST}:${port}/callback`;
         const state = this.pendingLoginNonce;
         const loginUrl = `${SIGNIN_URL}?desktop_redirect=${encodeURIComponent(redirect)}&state=${encodeURIComponent(state)}`;
@@ -204,8 +245,9 @@ export class AuthManager {
         });
 
         // Inject a short instruction banner so the user knows to complete the
-        // reCAPTCHA. Some SPA re-renders can drop the node, so re-add on load.
+        // reCAPTCHA. Only inject on our own origin!
         const injectHint = (): void => {
+            if (win.isDestroyed() || !win.webContents.getURL().startsWith(allowedOrigin)) return;
             win.webContents
                 .executeJavaScript(
                     `(function(){
@@ -282,8 +324,12 @@ export class AuthManager {
                     void attempt();
                     return;
                 }
-                emitLoginLog('Signed in — loading your workspace…');
-                done(await buildSession(token));
+                try {
+                    emitLoginLog('Signed in — loading your workspace…');
+                    done(await buildSession(token));
+                } catch {
+                    void attempt();
+                }
             });
 
             // Also try whenever the page navigates away from the sign-in page
@@ -301,22 +347,31 @@ export class AuthManager {
             win.on('closed', () => done(null));
         });
 
-        if (this.loginWindow && !this.loginWindow.isDestroyed()) {
-            this.loginWindow.close();
-        }
-        this.loginWindow = null;
-        this.stopLoopback();
-
         if (!session) throw new Error('Sign-in was cancelled or timed out. Please try again.');
         persistence.setSession(session);
         return session;
+        } finally {
+            if (this.loginWindow && !this.loginWindow.isDestroyed()) {
+                this.loginWindow.close();
+            }
+            this.loginWindow = null;
+            this.stopLoopback();
+        }
     }
 
     // ── Strategy 2: external browser + loopback ─────────────────────────────
 
     async loginWithExternalBrowser(): Promise<AuthSession> {
+        if (this.loginPromise) return this.loginPromise;
+        this.loginPromise = this.loginWithExternalBrowserInternal().finally(() => {
+            this.loginPromise = null;
+        });
+        return this.loginPromise;
+    }
+
+    private async loginWithExternalBrowserInternal(): Promise<AuthSession> {
         this.pendingLoginNonce = randomUUID();
-        const { server, port, waitForCallback } = await startLoopback();
+        const { server, port, waitForCallback } = await startLoopback(() => this.pendingLoginNonce);
         this.loopback = server;
 
         const redirect = `http://${LOOPBACK_HOST}:${port}/callback`;
@@ -328,8 +383,15 @@ export class AuthManager {
             () => true,
             () => false,
         );
-        // If we cannot launch the system browser, fall back to an in-app window.
-        if (!opened) return this.loginWithInAppWindow();
+        // If we cannot launch the system browser, close our loopback first before fallback.
+        if (!opened) {
+            this.stopLoopback();
+            try {
+                return await this.loginWithInAppWindow();
+            } finally {
+                this.pendingLoginNonce = null;
+            }
+        }
 
         try {
             const params = await withTimeout(waitForCallback(), 5 * 60 * 1000);
@@ -367,8 +429,8 @@ export class AuthManager {
             if (url.protocol !== `${PROTOCOL_SCHEME}:`) return null;
 
             const expected = this.pendingLoginNonce;
-            const state = url.searchParams.get('state');
-            if (!expected || !state || state !== expected) {
+            const state = url.searchParams.get('state') || '';
+            if (!expected || !state || !timingSafeMatch(state, expected)) {
                 emitLoginLog('Ignored an unexpected deep-link sign-in.');
                 return null;
             }
@@ -387,11 +449,16 @@ export class AuthManager {
 
     async logout(): Promise<void> {
         const session = persistence.getSession();
-        if (session) await accountApi.logout(session.accessToken);
-        await authSession()
-            .clearStorageData({ storages: ['cookies'] })
-            .catch(() => undefined);
-        persistence.clearSession();
+        try {
+            if (session) await accountApi.logout(session.accessToken);
+        } catch {
+            // Best-effort server revoke; always clear local state even if offline.
+        } finally {
+            await authSession()
+                .clearStorageData({ storages: ['cookies'] })
+                .catch(() => undefined);
+            persistence.clearSession();
+        }
     }
 
     private stopLoopback(): void {
@@ -402,8 +469,15 @@ export class AuthManager {
     }
 }
 
+function timingSafeMatch(a: string, b: string): boolean {
+    const bufA = Buffer.from(a, 'utf8');
+    const bufB = Buffer.from(b, 'utf8');
+    if (bufA.length !== bufB.length) return false;
+    return timingSafeEqual(bufA, bufB);
+}
+
 /** Starts a short-lived loopback server waiting for the web redirect. */
-function startLoopback(): Promise<{
+function startLoopback(getExpectedState: () => string | null): Promise<{
     server: Server;
     port: number;
     waitForCallback: () => Promise<URLSearchParams | null>;
@@ -420,12 +494,19 @@ function startLoopback(): Promise<{
                 res.writeHead(404).end('Not found');
                 return;
             }
-            if (!this.pendingLoginNonce || url.searchParams.get('state') !== this.pendingLoginNonce) {
+            const expected = getExpectedState();
+            const gotState = url.searchParams.get('state') || '';
+            if (!expected || !timingSafeMatch(gotState, expected)) {
                 res.writeHead(403).end('Invalid state');
                 return;
             }
 
-            res.writeHead(200, { 'Content-Type': 'text/html' });
+            res.writeHead(200, {
+                'Content-Type': 'text/html; charset=utf-8',
+                'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'",
+                'X-Content-Type-Options': 'nosniff',
+                'Referrer-Policy': 'no-referrer',
+            });
             res.end(CLOSE_PAGE_HTML);
             resolveCallback(url.searchParams);
         });
@@ -447,8 +528,7 @@ const CLOSE_PAGE_HTML = `<!doctype html><html><head><meta charset="utf-8">
 <body style="font-family:system-ui;background:#0b0b12;color:#e7e7ef;display:flex;
 align-items:center;justify-content:center;height:100vh;margin:0">
 <div style="text-align:center"><h2>Signed in</h2>
-<p>You can close this tab and return to the IARTY Desktop app.</p></div>
-<script>setTimeout(()=>window.close(),800)</script></body></html>`;
+<p>You can close this tab and return to the IARTY Desktop app.</p></div></body></html>`;
 
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
     return Promise.race([

@@ -1,7 +1,7 @@
-import { useMemo, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { TbCopy, TbCheck } from 'react-icons/tb';
-import { useState } from 'react';
 import { useLanguage } from '@/context/useLanguage';
+import { safeUrl } from '@/lib/safeUrl';
 
 type TFn = (key: string) => string;
 
@@ -25,10 +25,19 @@ interface Props {
 function CopyButton({ text }: { text: string }): JSX.Element {
     const { t } = useLanguage();
     const [copied, setCopied] = useState(false);
+    const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+    useEffect(() => {
+        return () => {
+            if (timerRef.current) clearTimeout(timerRef.current);
+        };
+    }, []);
+
     const copy = (): void => {
         void navigator.clipboard.writeText(text);
         setCopied(true);
-        window.setTimeout(() => setCopied(false), 2000);
+        if (timerRef.current) clearTimeout(timerRef.current);
+        timerRef.current = setTimeout(() => setCopied(false), 2000);
     };
     return (
         <button
@@ -78,7 +87,7 @@ function renderInline(text: string, t: TFn): ReactNode[] {
                         className="my-4 block overflow-hidden rounded-2xl border border-border shadow-md"
                     >
                         <img
-                            src={m[2]}
+                            src={safeUrl(m[2], { allowDataImage: true })}
                             alt={m[1]}
                             className="h-auto max-w-full bg-white object-contain dark:bg-neutral-900"
                         />

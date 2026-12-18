@@ -129,7 +129,12 @@ export function startLocalChat(req: LocalChatRequest): string {
  * The payload is sent as multipart FormData so it matches the web app's
  * `/ai/*` contract exactly, then SSE chunks are relayed to the renderer.
  */
+const ALLOWED_FEATURE_PATH_RE = /^\/ai\/[a-z0-9-]+$/;
+
 export function startFeatureStream(req: FeatureStreamRequest): string {
+    if (!ALLOWED_FEATURE_PATH_RE.test(req.path || '')) {
+        throw new Error('Invalid AI feature endpoint path');
+    }
     const requestId = crypto.randomUUID();
     const controller = new AbortController();
     inflight.set(requestId, controller);

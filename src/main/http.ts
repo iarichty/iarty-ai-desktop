@@ -86,6 +86,11 @@ export async function sessionRequest(
         }
         if (opts.body) request.setHeader('Content-Type', 'application/json');
 
+        const timer = setTimeout(() => {
+            request.abort();
+            reject(new Error('Request timed out'));
+        }, 15_000);
+
         let status = 0;
         let data = '';
         request.on('response', (response) => {
@@ -94,6 +99,7 @@ export async function sessionRequest(
                 data += chunk.toString();
             });
             response.on('end', () => {
+                clearTimeout(timer);
                 let body: unknown = null;
                 try {
                     body = data ? JSON.parse(data) : null;
@@ -103,7 +109,10 @@ export async function sessionRequest(
                 resolve({ status, body });
             });
         });
-        request.on('error', reject);
+        request.on('error', (err) => {
+            clearTimeout(timer);
+            reject(err);
+        });
         if (opts.body) request.write(opts.body);
         request.end();
     });

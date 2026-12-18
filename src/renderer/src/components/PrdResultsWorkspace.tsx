@@ -669,6 +669,7 @@ function DesignPanel({
                         key={design.chosen_style.id}
                         title={`${design.chosen_style.name} landing page preview`}
                         src={designPreviewUrl(design.chosen_style.id)}
+                        sandbox="allow-scripts"
                         className="h-72 w-full border-b border-border bg-white sm:h-96"
                     />
                     <div className="p-4">
