@@ -20,7 +20,7 @@
  */
 import { BrowserWindow, shell, webContents } from 'electron';
 import { createServer, type Server } from 'node:http';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { jwtDecode } from 'jwt-decode';
 import { accountApi } from './api';
 import { authSession, sessionRequest } from './http';
@@ -321,7 +321,15 @@ export class AuthManager {
 
         const redirect = `http://${LOOPBACK_HOST}:${port}/callback`;
         const state = this.pendingLoginNonce ?? (this.pendingLoginNonce = randomUUID());
-        const loginUrl = `${SIGNIN_URL}?desktop_redirect=${encodeURIComponent(redirect)}&state=${encodeURIComponent(state)}`;
+        const codeVerifier = randomBytes(32).toString('base64url');
+        const codeChallenge = createHash('sha256').update(codeVerifier).digest('base64url');
+        const ssoParams = new URLSearchParams({
+            client_id: 'iarty-ai-desktop',
+            redirect_uri: redirect,
+            state,
+            code_challenge: codeChallenge,
+        });
+        const loginUrl = `${ACCOUNT_API_URL}/sso/authorize?${ssoParams.toString()}`;
         emitLoginLog('Opening your browser to sign in…');
 
         const opened = await shell.openExternal(loginUrl).then(
@@ -335,11 +343,41 @@ export class AuthManager {
             const params = await withTimeout(waitForCallback(), 5 * 60 * 1000);
             if (!params) throw new Error('Login timed out. Please try again.');
 
-            const accessTokenFromQuery = params.get('access_token') ?? params.get('token');
-            let accessToken = accessTokenFromQuery ?? '';
-            if (!accessToken) {
-                emitLoginLog('Finishing sign-in…');
-                accessToken = (await exchangeToken()) ?? '';
+            const callbackState = params.get('state');
+            if (callbackState && callbackState !== state) {
+                throw new Error('SSO state mismatch. Please try again.');
+            }
+
+            let accessToken = '';
+            const code = params.get('code');
+            if (code) {
+                emitLoginLog('Exchanging authorization code…');
+                const exchangeRes = await fetch(`${ACCOUNT_API_URL}/sso/exchange`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        code,
+                        client_id: 'iarty-ai-desktop',
+                        redirect_uri: redirect,
+                        code_verifier: codeVerifier,
+                    }),
+                });
+                const exchangeBody = (await exchangeRes.json().catch(() => ({}))) as {
+                    success?: boolean;
+                    message?: string;
+                    data?: { accessToken?: string };
+                };
+                if (!exchangeRes.ok || !exchangeBody.success || !exchangeBody.data?.accessToken) {
+                    throw new Error(exchangeBody.message || 'SSO code exchange failed.');
+                }
+                accessToken = exchangeBody.data.accessToken;
+            } else {
+                const accessTokenFromQuery = params.get('access_token') ?? params.get('token');
+                accessToken = accessTokenFromQuery ?? '';
+                if (!accessToken) {
+                    emitLoginLog('Finishing sign-in…');
+                    accessToken = (await exchangeToken()) ?? '';
+                }
             }
             if (!accessToken) throw new Error('Could not establish a session. Please try again.');
 
