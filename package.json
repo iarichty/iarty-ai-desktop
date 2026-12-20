@@ -4,9 +4,9 @@
     "description": "IARTY AI Desktop — cloud features + local LLM (Ollama / OpenAI-compatible).",
     "author": {
         "name": "IARTY",
-        "email": "iarichty@gmail.com"
+        "email": "business@iarty.biz.id"
     },
-    "license": "UNLICENSED",
+    "license": "MIT",
     "private": true,
     "type": "module",
     "main": "out/main/index.js",

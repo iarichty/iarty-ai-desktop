@@ -233,7 +233,7 @@ export default function PrdResultsWorkspace({
             list.push({ path: 'PRD.md', content: outputs.prd_markdown });
             list.push({
                 path: 'README.md',
-                content: `# ${projectTitle || 'AI App Blueprint'}\n\nGenerated with [IARTY AI](https://iarty.ai).\n\n## Contents\n- \`PRD.md\` - Product Requirement Document\n- \`.cursorrules\` - Coding rules for Cursor & AI agents\n- \`CLAUDE.md\` - Agent instructions for Claude Code\n- \`AGENTS.md\` - Architecture & guidelines\n- \`TASKS.md\` - Sprint breakdown\n`,
+                content: `# ${projectTitle || 'AI App Blueprint'}\n\nGenerated with [IARTY AI](https://ai.iarty.biz.id).\n\n## Contents\n- \`PRD.md\` - Product Requirement Document\n- \`.cursorrules\` - Coding rules for Cursor & AI agents\n- \`CLAUDE.md\` - Agent instructions for Claude Code\n- \`AGENTS.md\` - Architecture & guidelines\n- \`TASKS.md\` - Sprint breakdown\n`,
             });
         }
         if (agentRules?.cursorrules) {
