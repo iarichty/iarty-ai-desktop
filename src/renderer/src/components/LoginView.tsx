@@ -79,6 +79,25 @@ export function LoginView({ loading, error, status, onLogin }: Props): JSX.Eleme
                 </button>
 
                 <p className="text-center text-xs text-text">{t('login.note')}</p>
+                <p className="text-center text-[11px] text-text/70">
+                    <a
+                        href="https://ai.iarty.biz.id/terms"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="underline underline-offset-2 hover:text-accent"
+                    >
+                        Terms of Service
+                    </a>
+                    {' · '}
+                    <a
+                        href="https://ai.iarty.biz.id/privacy"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="underline underline-offset-2 hover:text-accent"
+                    >
+                        Privacy Policy
+                    </a>
+                </p>
 
                 {status && (
                     <motion.div

@@ -25,33 +25,45 @@ import { DEFAULT_OLLAMA_URL } from './config';
  * Encrypt a secret for at-rest storage. Falls back to returning the raw value
  * when OS encryption is unavailable (e.g. headless CI), so the app still runs.
  */
+const ENC_PREFIX = 'enc:';
+const PLAIN_PREFIX = 'plain:';
+let warnedPlaintext = false;
+
 function encryptSecret(plain: string): string {
     if (!plain) return '';
     try {
         if (safeStorage.isEncryptionAvailable()) {
-            return safeStorage.encryptString(plain).toString('base64');
+            return ENC_PREFIX + safeStorage.encryptString(plain).toString('base64');
         }
     } catch {
-        // fall through to plaintext
+        // fall through to tagged plaintext
     }
-    return plain;
+    if (!warnedPlaintext) {
+        warnedPlaintext = true;
+        console.warn('[store] OS encryption unavailable; storing session token in plaintext on local disk.');
+    }
+    return PLAIN_PREFIX + plain;
 }
 
 /**
- * Decrypt a secret read from disk. Values that fail to decrypt (e.g. written by
- * an older build, or on a different machine) are treated as empty so the user
- * is simply asked to sign in again rather than crashing.
+ * Decrypt a secret read from disk. Supports both tagged (`enc:` / `plain:`) and
+ * legacy untagged values. Values that fail to decrypt are treated as empty so
+ * the user is simply asked to sign in again rather than crashing.
  */
 function decryptSecret(stored: string): string {
     if (!stored) return '';
+    if (stored.startsWith(PLAIN_PREFIX)) {
+        return stored.slice(PLAIN_PREFIX.length);
+    }
+    const payload = stored.startsWith(ENC_PREFIX) ? stored.slice(ENC_PREFIX.length) : stored;
     try {
         if (safeStorage.isEncryptionAvailable()) {
-            return safeStorage.decryptString(Buffer.from(stored, 'base64'));
+            return safeStorage.decryptString(Buffer.from(payload, 'base64'));
         }
     } catch {
         return '';
     }
-    return stored;
+    return stored.startsWith(ENC_PREFIX) ? '' : stored;
 }
 
 interface StoreSchema {
